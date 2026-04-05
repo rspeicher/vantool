@@ -45,24 +45,43 @@ def parse_gnrmc(fields: list[str]) -> GpsPoint:
     )
 
 
+CHUNK_SIZE = 1024 * 1024  # 1 MB read chunks for GPS scanning
+
+
 def extract_gps_points(path: Path) -> list[GpsPoint]:
     """Scan an MP4 for freeGPS markers and extract GNRMC sentences."""
-    data = path.read_bytes()
     points = []
-    pos = 0
     marker = b"freeGPS "
     pattern = re.compile(rb"\$GN?RMC,([^\r\n\0]*)")
+    # Each freeGPS block fits in 256 bytes, so overlap chunks by that much
+    # to avoid splitting a marker across read boundaries.
+    overlap = 256
 
-    while True:
-        pos = data.find(marker, pos)
-        if pos == -1:
-            break
-        match = pattern.search(data, pos, pos + 256)
-        if match:
-            fields = match.group(1).decode("ascii", errors="ignore").split(",")
-            if len(fields) >= 9 and fields[1] == "A":
-                points.append(parse_gnrmc(fields))
-        pos += 8
+    with open(path, "rb") as f:
+        carry = b""
+        while True:
+            chunk = f.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            buf = carry + chunk
+            pos = 0
+            last_match = 0
+            while True:
+                pos = buf.find(marker, pos)
+                if pos == -1:
+                    break
+                match = pattern.search(buf, pos, pos + 256)
+                if match:
+                    fields = (
+                        match.group(1).decode("ascii", errors="ignore").split(",")
+                    )
+                    if len(fields) >= 9 and fields[1] == "A":
+                        points.append(parse_gnrmc(fields))
+                last_match = pos
+                pos += 8
+            # Keep the tail that might contain a split marker
+            keep_from = max(0, len(buf) - overlap)
+            carry = buf[keep_from:]
 
     return points
 
@@ -171,8 +190,13 @@ def main() -> None:
 
     # Extract GPS track from front camera (all cameras share the same GPS)
     if "front" in cameras:
+        front_files = cameras["front"]
         gps_points = []
-        for f in cameras["front"]:
+        for i, f in enumerate(front_files, 1):
+            print(
+                f"  Scanning GPS [{i}/{len(front_files)}] {f.name}",
+                file=sys.stderr,
+            )
             gps_points.extend(extract_gps_points(f))
         if gps_points:
             if args.combine:
