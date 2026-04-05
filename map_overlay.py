@@ -105,3 +105,103 @@ def fetch_tile(style: str, z: int, x: int, y: int, cache_dir: Path) -> Image.Ima
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     cache_path.write_bytes(resp.content)
     return Image.open(cache_path).convert("RGBA")
+
+
+def render_frame(
+    lat: float,
+    lon: float,
+    zoom: int,
+    size: int,
+    style: str,
+    dot_color: str,
+    trail_points: list[GpsPoint] | None,
+    trail_mode: str,
+    cache_dir: Path,
+) -> Image.Image:
+    """Render a single map frame centered on (lat, lon)."""
+    center_px, center_py = lat_lon_to_pixel(lat, lon, zoom)
+
+    # Determine which tiles we need
+    half = size / 2
+    left = center_px - half
+    top = center_py - half
+    right = center_px + half
+    bottom = center_py + half
+
+    tile_x_min = int(left // TILE_SIZE)
+    tile_x_max = int(right // TILE_SIZE)
+    tile_y_min = int(top // TILE_SIZE)
+    tile_y_max = int(bottom // TILE_SIZE)
+
+    # Stitch tiles into a larger image
+    grid_w = (tile_x_max - tile_x_min + 1) * TILE_SIZE
+    grid_h = (tile_y_max - tile_y_min + 1) * TILE_SIZE
+    grid = Image.new("RGBA", (grid_w, grid_h))
+
+    for tx in range(tile_x_min, tile_x_max + 1):
+        for ty in range(tile_y_min, tile_y_max + 1):
+            tile = fetch_tile(style, zoom, tx, ty, cache_dir)
+            # Resize tile to TILE_SIZE if it's @2x
+            if tile.size != (TILE_SIZE, TILE_SIZE):
+                tile = tile.resize((TILE_SIZE, TILE_SIZE), Image.LANCZOS)
+            paste_x = (tx - tile_x_min) * TILE_SIZE
+            paste_y = (ty - tile_y_min) * TILE_SIZE
+            grid.paste(tile, (paste_x, paste_y))
+
+    # Crop to the size×size region centered on our point
+    crop_x = int(center_px - tile_x_min * TILE_SIZE - half)
+    crop_y = int(center_py - tile_y_min * TILE_SIZE - half)
+    frame = grid.crop((crop_x, crop_y, crop_x + size, crop_y + size))
+
+    draw = ImageDraw.Draw(frame)
+
+    # Draw trail if enabled
+    if trail_mode != "none" and trail_points:
+        projected = []
+        for pt in trail_points:
+            px, py = lat_lon_to_pixel(pt.lat, pt.lon, zoom)
+            sx = int(px - left)
+            sy = int(py - top)
+            projected.append((sx, sy))
+        if len(projected) >= 2:
+            r, g, b = _parse_hex_color(dot_color)
+            draw.line(projected, fill=(r, g, b, 160), width=2)
+
+    # Draw position dot at center
+    cx, cy = size // 2, size // 2
+    r, g, b = _parse_hex_color(dot_color)
+    # Outer ring
+    draw.ellipse(
+        [cx - 10, cy - 10, cx + 10, cy + 10],
+        fill=(r, g, b, 80),
+    )
+    # Inner dot
+    draw.ellipse(
+        [cx - 6, cy - 6, cx + 6, cy + 6],
+        fill=(r, g, b, 255),
+    )
+    # White core highlight
+    draw.ellipse(
+        [cx - 2, cy - 2, cx + 2, cy + 2],
+        fill=(255, 255, 255, 180),
+    )
+
+    # Apply rounded corners
+    frame = _apply_rounded_corners(frame, radius=16)
+
+    return frame
+
+
+def _parse_hex_color(hex_color: str) -> tuple[int, int, int]:
+    """Parse '#rrggbb' to (r, g, b)."""
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _apply_rounded_corners(img: Image.Image, radius: int) -> Image.Image:
+    """Apply rounded corners by masking with a rounded rectangle."""
+    mask = Image.new("L", img.size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle([0, 0, img.size[0], img.size[1]], radius=radius, fill=255)
+    img.putalpha(mask)
+    return img
