@@ -9,6 +9,54 @@ NAME_MAP = {
   "C" => "rear"
 }
 
+def nmea_to_degrees(raw, direction)
+  degrees = (raw / 100).to_i + (raw % 100) / 60.0
+  %w[S W].include?(direction) ? -degrees : degrees
+end
+
+def parse_gnrmc(fields)
+  t, d = fields[0], fields[8]
+
+  {
+    lat: nmea_to_degrees(fields[2].to_f, fields[3]),
+    lon: nmea_to_degrees(fields[4].to_f, fields[5]),
+    time: "20#{d[4, 2]}-#{d[2, 2]}-#{d[0, 2]}T#{t[0, 2]}:#{t[2, 2]}:#{t[4, 2]}Z",
+    speed: fields[6].to_f * 0.514444
+  }
+end
+
+def extract_gps_points(file)
+  data = File.binread(file)
+  points = []
+  pos = 0
+
+  while (pos = data.index("freeGPS ", pos))
+    if (match = data[pos, 256].match(/\$GN?RMC,([^\r\n\0]*)/))
+      fields = match[1].split(",")
+      points << parse_gnrmc(fields) if fields.length >= 9 && fields[1] == "A"
+    end
+    pos += 8
+  end
+
+  points
+end
+
+def write_gpx(points, filename)
+  File.open(filename, "w") do |f|
+    f.puts '<?xml version="1.0" encoding="UTF-8"?>'
+    f.puts '<gpx version="1.1" creator="pull_footage.rb" xmlns="http://www.topografix.com/GPX/1/1">'
+    f.puts "  <trk><name>Dashcam Track</name><trkseg>"
+    points.each do |pt|
+      f.puts "    <trkpt lat=\"#{"%.6f" % pt[:lat]}\" lon=\"#{"%.6f" % pt[:lon]}\">"
+      f.puts "      <time>#{pt[:time]}</time>"
+      f.puts "      <speed>#{"%.2f" % pt[:speed]}</speed>"
+      f.puts "    </trkpt>"
+    end
+    f.puts "  </trkseg></trk>"
+    f.puts "</gpx>"
+  end
+end
+
 def filter_by_timestamp(files, timestamp)
   files.select { |file| file.match?(timestamp) }
 end
@@ -51,6 +99,10 @@ parser = OptionParser.new do |opts|
   opts.on("--combine", "Combine files for each camera using ffmpeg") do
     options[:combine] = true
   end
+
+  opts.on("--gps-only", "Extract GPS track only, no footage copy/combine") do
+    options[:gps_only] = true
+  end
 end
 
 begin
@@ -89,18 +141,32 @@ begin
   end
 
   base_dir = options[:sequence] || options[:timestamp]
-  if options[:combine]
-    files.each do |camera, camera_files|
-      File.write("#{camera}.txt", camera_files.map { |file| "file '#{file}'" }.join("\n"))
-      `ffmpeg -f concat -safe 0 -i '#{camera}.txt' -c copy #{base_dir}-#{camera}.mp4` && File.delete("#{camera}.txt")
+
+  # Extract GPS track from front camera files (all cameras share the same GPS)
+  if files["front"]
+    gps_points = files["front"].flat_map { |f| extract_gps_points(f) }
+    unless gps_points.empty?
+      gpx_path = options[:combine] ? "#{base_dir}-track.gpx" : File.join(base_dir, "track.gpx")
+      FileUtils.mkdir_p(File.dirname(gpx_path))
+      write_gpx(gps_points, gpx_path)
+      warn "Extracted #{gps_points.length} GPS points to #{gpx_path}"
     end
-  else
-    FileUtils.mkdir_p(base_dir)
-    files.each do |camera, camera_files|
-      cam_dir = File.join(base_dir, camera)
-      FileUtils.mkdir_p(cam_dir)
-      camera_files.each do |file|
-        FileUtils.cp(file, cam_dir)
+  end
+
+  unless options[:gps_only]
+    if options[:combine]
+      files.each do |camera, camera_files|
+        File.write("#{camera}.txt", camera_files.map { |file| "file '#{file}'" }.join("\n"))
+        `ffmpeg -f concat -safe 0 -i '#{camera}.txt' -c copy #{base_dir}-#{camera}.mp4` && File.delete("#{camera}.txt")
+      end
+    else
+      FileUtils.mkdir_p(base_dir)
+      files.each do |camera, camera_files|
+        cam_dir = File.join(base_dir, camera)
+        FileUtils.mkdir_p(cam_dir)
+        camera_files.each do |file|
+          FileUtils.cp(file, cam_dir)
+        end
       end
     end
   end
