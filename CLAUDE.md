@@ -11,18 +11,18 @@ Each file is 1 minute of 4K HEVC video at 30fps.
 
 ```bash
 # Extract footage by sequence range into separate dirs per camera
-ruby pull_footage.rb -d /Volumes/DASHCAM -s 21842-21860
+./pull_footage.py -d /Volumes/DASHCAM -s 21842-21860
 
 # Extract and combine into single files per camera
-ruby pull_footage.rb -d /Volumes/DASHCAM -s 21842-21860 --combine
+./pull_footage.py -d /Volumes/DASHCAM -s 21842-21860 --combine
 
 # Filter by timestamp instead of sequence
-ruby pull_footage.rb -d /Volumes/DASHCAM -t 20260328_1202
+./pull_footage.py -d /Volumes/DASHCAM -t 20260328_1202
 ```
 
 ## GPS data
 
-`pull_footage.rb` automatically extracts a `track.gpx` from the front camera
+`pull_footage.py` automatically extracts a `track.gpx` from the front camera
 files during every pull. GPS data is lost when ffmpeg combines files, so
 extraction happens first.
 
@@ -33,5 +33,5 @@ The raw GPS format is Novatek `freeGPS` — `$GNRMC` NMEA sentences stored in
 
 ## Dependencies
 
-- Ruby
+- Python >= 3.10 (via `uv`)
 - ffmpeg (for `--combine` flag)
