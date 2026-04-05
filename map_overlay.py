@@ -8,11 +8,13 @@
 
 import argparse
 import math
+import multiprocessing
 import os
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -156,15 +158,19 @@ def render_frame(
     draw = ImageDraw.Draw(frame)
 
     # Draw trail if enabled
-    if trail_mode != "none" and trail_points:
+    if trail_mode != "none" and trail_points and len(trail_points) >= 2:
+        r, g, b = _parse_hex_color(dot_color)
         projected = []
         for pt in trail_points:
             px, py = lat_lon_to_pixel(pt.lat, pt.lon, zoom)
-            sx = int(px - left)
-            sy = int(py - top)
-            projected.append((sx, sy))
-        if len(projected) >= 2:
-            r, g, b = _parse_hex_color(dot_color)
+            projected.append((int(px - left), int(py - top)))
+
+        if trail_mode == "recent":
+            # Draw segments with fading opacity (oldest=transparent, newest=opaque)
+            for i in range(len(projected) - 1):
+                alpha = int(40 + 160 * (i / (len(projected) - 1)))
+                draw.line([projected[i], projected[i + 1]], fill=(r, g, b, alpha), width=3)
+        elif len(projected) >= 2:
             draw.line(projected, fill=(r, g, b, 160), width=2)
 
     # Draw position dot at center
@@ -217,50 +223,103 @@ def get_video_duration(path: str) -> float:
     return float(result.stdout.strip())
 
 
+def _render_one_frame(args: tuple) -> int:
+    """Worker function for parallel frame generation. Returns frame index."""
+    (i, fps, speed, start_offset, gps_start_iso, points,
+     trail_mode, trail_duration, zoom, size, style, dot_color,
+     cache_dir, frames_dir) = args
+
+    gps_start = datetime.fromisoformat(gps_start_iso)
+    video_sec = i / fps
+    real_elapsed = start_offset + video_sec * speed
+    target_time = gps_start + timedelta(seconds=real_elapsed)
+    pt = interpolate_point(points, target_time)
+
+    trail_pts = None
+    if trail_mode == "recent":
+        tail_start = max(0, real_elapsed - trail_duration)
+        num_samples = min(100, int(trail_duration))
+        trail_pts = [
+            interpolate_point(points, gps_start + timedelta(seconds=t))
+            for t in [tail_start + i_s * (real_elapsed - tail_start) / max(1, num_samples)
+                      for i_s in range(num_samples + 1)]
+        ]
+    elif trail_mode == "growing":
+        sec = int(video_sec)
+        trail_pts = [
+            interpolate_point(points, gps_start + timedelta(seconds=s * speed))
+            for s in range(0, sec + 1, max(1, sec // 200))
+        ]
+    elif trail_mode == "full":
+        step = max(1, len(points) // 200)
+        trail_pts = points[::step]
+
+    frame = render_frame(
+        lat=pt.lat, lon=pt.lon, zoom=zoom, size=size,
+        style=style, dot_color=dot_color,
+        trail_points=trail_pts, trail_mode=trail_mode,
+        cache_dir=Path(cache_dir),
+    )
+    frame.save(Path(frames_dir) / f"{i + 1:06d}.png")
+    return i
+
+
 def generate_frames(
     points: list[GpsPoint],
     video_duration: float,
     speed: float,
+    fps: int,
+    start_offset: float,
+    workers: int,
     zoom: int,
     size: int,
     style: str,
     dot_color: str,
     trail_mode: str,
+    trail_duration: float,
     cache_dir: Path,
     frames_dir: Path,
 ) -> int:
-    """Generate one map frame per video second. Returns frame count."""
+    """Generate map frames at the given fps. Returns frame count."""
     frames_dir.mkdir(parents=True, exist_ok=True)
     gps_start = points[0].time
-    total_frames = int(video_duration)
+    total_frames = int(video_duration * fps)
 
-    for sec in range(total_frames):
-        real_elapsed = sec * speed
-        target_time = gps_start + timedelta(seconds=real_elapsed)
-        pt = interpolate_point(points, target_time)
+    # Pre-fetch tiles on a single pass to warm the cache before parallel render.
+    # Sample every few seconds to cover the route without hammering the server.
+    print(f"  Pre-fetching tiles...")
+    sample_step = max(1, int(fps * 2))  # sample every ~2 video seconds
+    for i in range(0, total_frames, sample_step):
+        video_sec = i / fps
+        real_elapsed = start_offset + video_sec * speed
+        pt = interpolate_point(points, gps_start + timedelta(seconds=real_elapsed))
+        center_px, center_py = lat_lon_to_pixel(pt.lat, pt.lon, zoom)
+        half = size / 2
+        tx_min = int((center_px - half) // TILE_SIZE)
+        tx_max = int((center_px + half) // TILE_SIZE)
+        ty_min = int((center_py - half) // TILE_SIZE)
+        ty_max = int((center_py + half) // TILE_SIZE)
+        for tx in range(tx_min, tx_max + 1):
+            for ty in range(ty_min, ty_max + 1):
+                fetch_tile(style, zoom, tx, ty, cache_dir)
 
-        trail_pts = None
-        if trail_mode == "growing":
-            trail_pts = [
-                interpolate_point(points, gps_start + timedelta(seconds=s * speed))
-                for s in range(0, sec + 1, max(1, sec // 200))  # sample up to 200 trail points
-            ]
-        elif trail_mode == "full":
-            step = max(1, len(points) // 200)
-            trail_pts = points[::step]
+    # Serialize GPS start as ISO string for cross-process pickling
+    gps_start_iso = gps_start.isoformat()
+    shared_args = (fps, speed, start_offset, gps_start_iso, points,
+                   trail_mode, trail_duration, zoom, size, style, dot_color,
+                   str(cache_dir), str(frames_dir))
 
-        frame = render_frame(
-            lat=pt.lat, lon=pt.lon, zoom=zoom, size=size,
-            style=style, dot_color=dot_color,
-            trail_points=trail_pts, trail_mode=trail_mode,
-            cache_dir=cache_dir,
-        )
-        frame.save(frames_dir / f"{sec + 1:04d}.png")
+    work = [(i, *shared_args) for i in range(total_frames)]
 
-        if sec % 60 == 0:
-            print(f"  Frame {sec + 1}/{total_frames} ({sec * 100 // total_frames}%)")
+    completed = 0
+    print(f"  Rendering {total_frames} frames across {workers} workers...")
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for _ in pool.map(_render_one_frame, work, chunksize=max(1, total_frames // (workers * 4))):
+            completed += 1
+            if completed % (60 * fps) == 0 or completed == total_frames:
+                print(f"  Frame {completed}/{total_frames} ({completed * 100 // total_frames}%)")
 
-    print(f"  Generated {total_frames} frames")
+    print(f"  Generated {total_frames} frames at {fps} fps")
     return total_frames
 
 
@@ -268,6 +327,7 @@ def composite_video(
     video_path: str,
     frames_dir: Path,
     output_path: str,
+    fps: int,
     position: str,
     margin: int,
     opacity: float,
@@ -292,7 +352,7 @@ def composite_video(
     cmd = [
         "ffmpeg", "-y",
         "-i", video_path,
-        "-framerate", "1", "-i", f"{frames_dir}/%04d.png",
+        "-framerate", str(fps), "-i", f"{frames_dir}/%06d.png",
         "-filter_complex",
         f"[1:v]{alpha_filter}[map];[0:v][map]overlay={x}:{y}:shortest=1",
         "-c:v", "libx264", "-crf", "18", "-preset", "medium",
@@ -311,6 +371,9 @@ def main():
     parser.add_argument("--video", required=True, help="Input video file")
     parser.add_argument("-o", "--output", required=True, help="Output video file")
     parser.add_argument("--speed", type=float, default=1.0, help="Playback speed multiplier (default: 1)")
+    parser.add_argument("--fps", type=int, default=10, help="Map overlay frame rate (default: 10)")
+    parser.add_argument("--workers", type=int, default=multiprocessing.cpu_count(),
+                        help=f"Parallel render workers (default: {multiprocessing.cpu_count()})")
     parser.add_argument("--size", type=int, default=360, help="Map overlay size in pixels (default: 360)")
     parser.add_argument("--position", default="bottom-right",
                         choices=["top-left", "top-right", "bottom-left", "bottom-right"],
@@ -318,11 +381,16 @@ def main():
     parser.add_argument("--zoom", type=int, default=14, help="Map zoom level 1-19 (default: 14)")
     parser.add_argument("--style", default="satellite", choices=["satellite", "dark", "light"],
                         help="Map tile style (default: satellite)")
-    parser.add_argument("--trail", default="none", choices=["none", "growing", "full"],
+    parser.add_argument("--trail", default="none", choices=["none", "recent", "growing", "full"],
                         help="Trail mode (default: none)")
+    parser.add_argument("--trail-duration", type=float, default=120,
+                        help="Trail duration in real-world seconds for 'recent' mode (default: 120)")
     parser.add_argument("--dot-color", default="#ff4444", help="Position dot color as hex (default: #ff4444)")
     parser.add_argument("--margin", type=int, default=20, help="Pixels from video edge (default: 20)")
     parser.add_argument("--opacity", type=float, default=0.85, help="Map opacity 0.0-1.0 (default: 0.85)")
+    parser.add_argument("--start-offset", type=float, default=0,
+                        help="Skip this many real-world seconds into the GPS track, e.g. if the video "
+                             "is a clip extracted from the middle (default: 0)")
     parser.add_argument("--frames-only", action="store_true", help="Generate frames without compositing")
     args = parser.parse_args()
 
@@ -340,8 +408,10 @@ def main():
     print(f"Generating {args.size}x{args.size} map frames (zoom={args.zoom}, style={args.style})...")
     generate_frames(
         points=points, video_duration=duration, speed=args.speed,
-        zoom=args.zoom, size=args.size, style=args.style,
-        dot_color=args.dot_color, trail_mode=args.trail,
+        fps=args.fps, start_offset=args.start_offset,
+        workers=args.workers, zoom=args.zoom, size=args.size,
+        style=args.style, dot_color=args.dot_color,
+        trail_mode=args.trail, trail_duration=args.trail_duration,
         cache_dir=cache_dir, frames_dir=frames_dir,
     )
 
@@ -352,8 +422,9 @@ def main():
     print("Compositing onto video...")
     composite_video(
         video_path=args.video, frames_dir=frames_dir,
-        output_path=args.output, position=args.position,
-        margin=args.margin, opacity=args.opacity,
+        output_path=args.output, fps=args.fps,
+        position=args.position, margin=args.margin,
+        opacity=args.opacity,
     )
 
     shutil.rmtree(frames_dir)
