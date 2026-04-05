@@ -1,1 +1,4 @@
 *.mp4
+.tile_cache/
+frames/
+.superpowers/
