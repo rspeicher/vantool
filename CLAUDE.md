@@ -1,0 +1,37 @@
+# Dashcam
+
+Tools for working with Novatek dashcam footage (3-camera: front/cabin/rear).
+
+## File naming
+
+Raw files: `YYYYMMDD_HHMMSS_SEQNUM_N_[ABC].MP4` — A=front, B=cabin, C=rear.
+Each file is 1 minute of 4K HEVC video at 30fps.
+
+## Commands
+
+```bash
+# Extract footage by sequence range into separate dirs per camera
+ruby pull_footage.rb -d /Volumes/DASHCAM -s 21842-21860
+
+# Extract and combine into single files per camera
+ruby pull_footage.rb -d /Volumes/DASHCAM -s 21842-21860 --combine
+
+# Filter by timestamp instead of sequence
+ruby pull_footage.rb -d /Volumes/DASHCAM -t 20260328_1202
+```
+
+## GPS data
+
+`pull_footage.rb` automatically extracts a `track.gpx` from the front camera
+files during every pull. GPS data is lost when ffmpeg combines files, so
+extraction happens first.
+
+The raw GPS format is Novatek `freeGPS` — `$GNRMC` NMEA sentences stored in
+`free` MP4 boxes within the media data (not as a track or standard metadata).
+`exiftool` and `ffprobe` cannot see it; the script scans for the `freeGPS `
+8-byte marker and parses the ASCII NMEA at offset 0x60 in each block.
+
+## Dependencies
+
+- Ruby
+- ffmpeg (for `--combine` flag)
