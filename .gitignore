@@ -2,3 +2,7 @@
 .tile_cache/
 frames/
 .superpowers/
+__pycache__/
+.venv/
+*.egg-info/
+uv.lock

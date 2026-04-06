@@ -11,19 +11,23 @@ Each file is 1 minute of 4K HEVC video at 30fps.
 
 ```bash
 # Extract footage by sequence range into separate dirs per camera
-./pull_footage.py -d /Volumes/DASHCAM -s 21842-21860
+dashcam pull -d /Volumes/DASHCAM -s 21842-21860
 
 # Extract and combine into single files per camera
-./pull_footage.py -d /Volumes/DASHCAM -s 21842-21860 --combine
+dashcam pull -d /Volumes/DASHCAM -s 21842-21860 --combine
 
 # Filter by timestamp instead of sequence
-./pull_footage.py -d /Volumes/DASHCAM -t 20260328_1202
+dashcam pull -d /Volumes/DASHCAM -t 20260328_1202
+
+# Generate a standalone map video from a GPX track (ProRes 4444 with alpha)
+dashcam map --gpx track.gpx --zoom 16 --trail recent -o map.mov
 ```
 
 ## GPS data
 
-`pull_footage.py` automatically extracts a `track.gpx` from the front camera
-files during every pull. GPS data is lost when ffmpeg combines files, so
+`dashcam pull` automatically extracts a `track.gpx` during every pull. All
+cameras embed identical GPS data; the script prefers cabin (smallest files),
+then rear, then front. GPS data is lost when ffmpeg combines files, so
 extraction happens first.
 
 The raw GPS format is Novatek `freeGPS` — `$GNRMC` NMEA sentences stored in
@@ -34,4 +38,4 @@ The raw GPS format is Novatek `freeGPS` — `$GNRMC` NMEA sentences stored in
 ## Dependencies
 
 - Python >= 3.10 (via `uv`)
-- ffmpeg (for `--combine` flag)
+- ffmpeg (for `--combine` and map video encoding)
