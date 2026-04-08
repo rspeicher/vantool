@@ -38,9 +38,12 @@ def _parse_hex_color(hex_color: str) -> tuple[int, int, int]:
 
 
 def _apply_rounded_corners(img: Image.Image, radius: int) -> Image.Image:
-    mask = Image.new("L", img.size, 0)
+    ss = 4
+    w, h = img.size
+    mask = Image.new("L", (w * ss, h * ss), 0)
     draw = ImageDraw.Draw(mask)
-    draw.rounded_rectangle([0, 0, img.size[0], img.size[1]], radius=radius, fill=255)
+    draw.rounded_rectangle([0, 0, w * ss, h * ss], radius=radius * ss, fill=255)
+    mask = mask.resize((w, h), Image.LANCZOS)
     img.putalpha(mask)
     return img
 
@@ -85,13 +88,17 @@ def _render_frame(
     crop_y = int(center_py - tile_y_min * TILE_SIZE - half)
     frame = grid.crop((crop_x, crop_y, crop_x + size, crop_y + size))
 
-    draw = ImageDraw.Draw(frame)
+    # Draw trail and dot on a 4x supersampled overlay for anti-aliasing,
+    # then composite onto the map at native resolution.
+    ss = 4
+    overlay = Image.new("RGBA", (size * ss, size * ss), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
 
     # Draw trail
     if trail_mode != "none" and trail_points and len(trail_points) >= 2:
         r, g, b = _parse_hex_color(dot_color)
         projected = [
-            (int(px - left), int(py - top))
+            (int((px - left) * ss), int((py - top) * ss))
             for pt in trail_points
             for px, py in [lat_lon_to_pixel(pt.lat, pt.lon, zoom)]
         ]
@@ -101,17 +108,26 @@ def _render_frame(
                 draw.line(
                     [projected[i], projected[i + 1]],
                     fill=(r, g, b, alpha),
-                    width=3,
+                    width=3 * ss,
                 )
         elif len(projected) >= 2:
-            draw.line(projected, fill=(r, g, b, 160), width=2)
+            draw.line(projected, fill=(r, g, b, 160), width=2 * ss)
 
     # Position dot
-    cx, cy = size // 2, size // 2
+    cx, cy = size * ss // 2, size * ss // 2
     r, g, b = _parse_hex_color(dot_color)
-    draw.ellipse([cx - 10, cy - 10, cx + 10, cy + 10], fill=(r, g, b, 80))
-    draw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(r, g, b, 255))
-    draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=(255, 255, 255, 180))
+    draw.ellipse(
+        [cx - 10 * ss, cy - 10 * ss, cx + 10 * ss, cy + 10 * ss], fill=(r, g, b, 80)
+    )
+    draw.ellipse(
+        [cx - 6 * ss, cy - 6 * ss, cx + 6 * ss, cy + 6 * ss], fill=(r, g, b, 255)
+    )
+    draw.ellipse(
+        [cx - 2 * ss, cy - 2 * ss, cx + 2 * ss, cy + 2 * ss], fill=(255, 255, 255, 180)
+    )
+
+    overlay = overlay.resize((size, size), Image.LANCZOS)
+    frame = Image.alpha_composite(frame, overlay)
 
     return _apply_rounded_corners(frame, radius=16)
 

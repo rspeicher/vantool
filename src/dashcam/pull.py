@@ -59,11 +59,14 @@ def _extract_gps(
     base_dir: str,
     combine: bool,
     console: Console,
-) -> None:
-    """Extract GPS track from the smallest available camera feed."""
+) -> bool:
+    """Extract GPS track from the smallest available camera feed.
+
+    Returns True if GPS points were found and written.
+    """
     gps_camera = next((c for c in ("cabin", "rear", "front") if c in cameras), None)
     if not gps_camera:
-        return
+        return False
 
     gps_files = cameras[gps_camera]
     gps_points = []
@@ -84,7 +87,7 @@ def _extract_gps(
             progress.advance(task)
 
     if not gps_points:
-        return
+        return False
 
     if combine:
         gpx_path = Path(f"{base_dir}-track.gpx")
@@ -92,6 +95,7 @@ def _extract_gps(
         gpx_path = Path(base_dir) / "track.gpx"
     write_gpx(gps_points, gpx_path)
     console.print(f"Extracted {len(gps_points)} GPS points to {gpx_path}")
+    return True
 
 
 def _copy_files(
@@ -186,7 +190,13 @@ def run(
 
     base_dir = sequence or timestamp
 
-    _extract_gps(cameras, base_dir, combine, console)
+    has_gps = _extract_gps(cameras, base_dir, combine, console)
+
+    if not has_gps:
+        if gps_only:
+            console.print("[red]No GPS data found in files[/red]")
+            sys.exit(1)
+        console.print("[yellow]Warning: No GPS data found in files[/yellow]")
 
     if not gps_only:
         if combine:
