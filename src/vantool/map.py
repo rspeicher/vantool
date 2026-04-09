@@ -23,8 +23,8 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from dashcam.gps import GpsPoint, interpolate_by_index, parse_gpx
-from dashcam.tiles import TILE_SIZE, fetch_tile, lat_lon_to_pixel
+from vantool.gps import GpsPoint, interpolate_by_index, parse_gpx
+from vantool.tiles import TILE_SIZE, fetch_tile, lat_lon_to_pixel
 
 
 # ---------------------------------------------------------------------------

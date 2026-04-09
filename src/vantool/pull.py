@@ -17,7 +17,7 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from dashcam.gps import extract_gps_points, write_gpx
+from vantool.gps import extract_gps_points, write_gpx
 
 NAME_MAP = {"A": "front", "B": "cabin", "C": "rear"}
 FILE_PATTERN = re.compile(r"\d{8}_\d{6}_(\d+)_\w_([ABC])\.MP4$")

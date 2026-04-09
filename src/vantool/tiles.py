@@ -41,7 +41,7 @@ def fetch_tile(style: str, z: int, x: int, y: int, cache_dir: Path) -> Image.Ima
         return Image.open(cache_path).convert("RGBA")
 
     url = TILE_URLS[style].format(z=z, x=x, y=y)
-    resp = requests.get(url, timeout=10, headers={"User-Agent": "dashcam-map/1.0"})
+    resp = requests.get(url, timeout=10, headers={"User-Agent": "vantool/1.0"})
     resp.raise_for_status()
 
     cache_path.parent.mkdir(parents=True, exist_ok=True)

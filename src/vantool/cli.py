@@ -1,13 +1,13 @@
-"""Dashcam CLI — tools for working with Novatek dashcam footage."""
+"""Vantool CLI — tools for working with Novatek dashcam footage."""
 
 import multiprocessing
 
 import click
 from rich.console import Console
 
-from dashcam import map as map_cmd
-from dashcam import pull as pull_cmd
-from dashcam.tiles import TILE_STYLES
+from vantool import map as map_cmd
+from vantool import pull as pull_cmd
+from vantool.tiles import TILE_STYLES
 
 
 @click.group()

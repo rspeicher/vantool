@@ -1,9 +1,9 @@
-# Dashcam
+# Vantool
 
 [![Certified Shovelware](https://justin.searls.co/img/shovelware.svg)](https://justin.searls.co/shovelware/)
 
-A CLI toolkit for organizing Novatek multi-camera dashcam footage and generating
-animated map overlays from embedded GPS data.
+A CLI toolkit for pulling Novatek (Vantrue) multi-camera dashcam footage and
+generating animated map overlays from embedded GPS data.
 
 ## Features
 
@@ -31,7 +31,7 @@ uv tool install .
 Or run directly without installing:
 
 ```bash
-uv run dashcam --help
+uv run vantool --help
 ```
 
 ## Usage
@@ -40,16 +40,16 @@ uv run dashcam --help
 
 ```bash
 # Copy files for a sequence range, organized by camera
-dashcam pull -d /Volumes/DASHCAM -s 21842-21860
+vantool pull -d /Volumes/DASHCAM -s 21842-21860
 
 # Combine into single files per camera
-dashcam pull -d /Volumes/DASHCAM -s 21842-21860 --combine
+vantool pull -d /Volumes/DASHCAM -s 21842-21860 --combine
 
 # Filter by timestamp prefix
-dashcam pull -d /Volumes/DASHCAM -t 20260328_1202
+vantool pull -d /Volumes/DASHCAM -t 20260328_1202
 
 # Extract only the GPS track (no footage copied)
-dashcam pull -d /Volumes/DASHCAM -s 21842-21860 --gps-only
+vantool pull -d /Volumes/DASHCAM -s 21842-21860 --gps-only
 ```
 
 GPS extraction happens automatically during every pull. The embedded GPS data is
@@ -72,13 +72,13 @@ At least one of `--sequence` or `--timestamp` is required.
 
 ```bash
 # Basic map video
-dashcam map --gpx track.gpx -o map.mov
+vantool map --gpx track.gpx -o map.mov
 
 # Satellite imagery at zoom 16 with a trailing breadcrumb
-dashcam map --gpx track.gpx --zoom 16 --trail recent -o map.mov
+vantool map --gpx track.gpx --zoom 16 --trail recent -o map.mov
 
 # Dark style, custom dot color, 30 fps
-dashcam map --gpx track.gpx --style dark --dot-color "#00ccff" --fps 30 -o map.mov
+vantool map --gpx track.gpx --style dark --dot-color "#00ccff" --fps 30 -o map.mov
 ```
 
 The output is ProRes 4444 with an alpha channel, making it easy to composite

@@ -91,7 +91,7 @@ def write_gpx(points: list[GpsPoint], path: Path) -> None:
     """Write GPS points as a GPX 1.1 track file."""
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<gpx version="1.1" creator="dashcam"'
+        '<gpx version="1.1" creator="vantool"'
         ' xmlns="http://www.topografix.com/GPX/1/1">',
         "  <trk><name>Dashcam Track</name><trkseg>",
     ]
